@@ -1,6 +1,6 @@
 // Run: node check.mjs <output folder>. Plays the real page in hidden, muted Chrome (needs Node 22+ and Chrome).
 import { spawn } from 'node:child_process'; import { createServer } from 'node:http'; import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path'; import assert from 'node:assert';
-const out = process.argv[2] || tmpdir(), port = 9333;
+const out = process.argv[2] || tmpdir(), port = 20000 + Math.floor(Math.random() * 20000);
 const ch = spawn('C:/Program Files/Google/Chrome/Application/chrome.exe', ['--headless=new', '--mute-audio', '--remote-debugging-port=' + port, '--user-data-dir=' + mkdtempSync(join(tmpdir(), 'ufo-')), 'about:blank'], { stdio: 'ignore' });
 const types = { html: 'text/html', js: 'text/javascript', png: 'image/png', webmanifest: 'application/manifest+json' };
 const web = createServer((q, a) => { const f = q.url === '/' ? 'index.html' : q.url.slice(1); try { const b = readFileSync(new URL(f, import.meta.url)); a.setHeader('content-type', types[f.split('.').pop()] ?? 'text/plain'); a.end(b); } catch { a.statusCode = 404; a.end(); } });
@@ -20,8 +20,9 @@ try {
   await size(844, 390); await cdp('Page.navigate', { url: site }); await sleep(1800); await shot('home');
   await js(`document.documentElement.requestFullscreen = undefined; $('go').click()`);
   // two thumbs at once: blue up, red down
-  await touch('touchStart', [[40, 120], [800, 280]]); await sleep(400);
-  assert(await js('ufo[0].y < 45 && ufo[1].y > 55'), 'both players move at the same time');
+  await touch('touchStart', [[40, 120], [800, 280]]);
+  let moved = false; for (let i = 0; i < 30 && !moved; i++) { await sleep(100); moved = await js('ufo[0].y < 45 && ufo[1].y > 55'); }
+  assert(moved, 'both players move at the same time');
   await touch('touchEnd', []); assert.equal(await js('input.join()'), '0,0');
   // autopilot keeps the rally going so the speed-up can be measured
   await js(`window.bot = setInterval(() => { for (const s of [0,1]) ufo[s].y = clamp(ball.y + (s ? 6 : -6), 18, 82); }, 4)`);
@@ -32,7 +33,15 @@ try {
   console.log(sim); assert(sim.walls > 5 && sim.lo >= 7.3 && sim.hi <= 92.7 && sim.max === 145, 'walls hold and speed is capped');
   // fair straight shot: centre hit goes straight; missed ball scores for the other side
   assert(await js(`(() => { newGame(); ball.live = true; ball.vx = 1; ball.vy = 0; for (let i = 0; i < 2400 && ball.vx > 0; i++) step(1/240); return Math.abs(ball.vy) < 1e-9 && ball.vx < 0 && ball.speed > START_SPEED; })()`), 'straight hit');
-  await js(`newGame(); score[0] = 6; ball.live = true; ball.vx = 1; ball.vy = 0; ufo[1].y = 20; for (let i = 0; i < 2400 && mode === 'play'; i++) step(1/240);`);
+  // trick shot: only the exact tip shrinks the ball, sends it straight to the net, and a block restores it
+  const tip = (off, block) => js(`(() => { newGame(); mode = 'play'; ball.live = true; ball.vx = -1; ball.vy = 0; ufo[0].y = 50 - ${off} * HALF; ufo[1].y = 30; let walls = 0, small = 0; const w = sfx.wall; sfx.wall = () => walls++;
+    for (let i = 0; i < 480 && ball.vx < 0; i++) step(1/240); const size = ball.size / R;
+    for (let i = 0; i < 960 && ball.live && ball.vx > 0; i++) { if (${block}) ufo[1].y = clamp(ball.y, 18, 82); step(1/240); small = Math.max(small, ball.r === R ? 0 : 1 - ball.r / R); }
+    sfx.wall = w; return [size, walls, small > .49, ball.size / R, score.join()].join(' '); })()`);
+  for (const o of [1.05, -1.05]) { assert.equal(await tip(o, false), '0.5 0 true 1 1,0', 'tip shot scores if nobody blocks'); assert.equal(await tip(o, true), '0.5 0 true 1 0,0', 'tip shot can be blocked'); }
+  for (const o of [.95, -.95]) assert((await tip(o, true)).startsWith('1 '), 'just inside the tip is a normal hit');
+  await js(`newGame(); mode = 'play'; ball.live = true; ball.vx = -1; ball.vy = 0; ball.x = 45; ufo[0].y = 36.4`); await sleep(420); await shot('edge');
+  await js(`mode = 'play'; newGame(); score[0] = 6; ball.live = true; ball.vx = 1; ball.vy = 0; ufo[1].y = 20; for (let i = 0; i < 2400 && mode === 'play'; i++) step(1/240);`);
   assert.equal(await js(`mode + score.join() + $('msg').textContent + $('go').textContent`), 'over7,0Blue winsPlay again'); await sleep(700); await shot('win');
   await js(`$('go').click()`); assert.equal(await js('mode + score.join()'), 'play0,0');
   // phone locked upright: game is turned, blue sits at the top of the screen
