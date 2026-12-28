@@ -31,7 +31,7 @@ try {
     sfx.wall = w; return { walls, lo, hi, max, score: score.join() }; })()`);
   console.log(sim); assert(sim.walls > 5 && sim.lo >= 7.3 && sim.hi <= 92.7 && sim.max === 145, 'walls hold and speed is capped');
   // fair straight shot: centre hit goes straight; missed ball scores for the other side
-  assert(await js(`(() => { newGame(); ball.live = true; ball.vx = 1; ball.vy = 0; for (let i = 0; i < 2400 && ball.vx > 0; i++) step(1/240); return Math.abs(ball.vy) < 1e-9 && ball.vx < 0 && ball.speed > 48; })()`), 'straight hit');
+  assert(await js(`(() => { newGame(); ball.live = true; ball.vx = 1; ball.vy = 0; for (let i = 0; i < 2400 && ball.vx > 0; i++) step(1/240); return Math.abs(ball.vy) < 1e-9 && ball.vx < 0 && ball.speed > START_SPEED; })()`), 'straight hit');
   await js(`newGame(); score[0] = 6; ball.live = true; ball.vx = 1; ball.vy = 0; ufo[1].y = 20; for (let i = 0; i < 2400 && mode === 'play'; i++) step(1/240);`);
   assert.equal(await js(`mode + score.join() + $('msg').textContent + $('go').textContent`), 'over7,0Blue winsPlay again'); await sleep(700); await shot('win');
   await js(`$('go').click()`); assert.equal(await js('mode + score.join()'), 'play0,0');
