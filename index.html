@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UFO duel</title>
+<meta name="claude:search" content="A two-player neon arcade game for one phone held sideways, like Pong or glow hockey. Each player holds up and down buttons to slide a glowing flying saucer and stop a shining ball that bounces off two walls and keeps getting faster. Black background, blue against red, first to 7 points.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="UFO duel">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Michroma&display=swap">
+<style>
+:root{color-scheme:dark;--a:#35d6ff;--b:#ff4d5e}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;background:#000;overflow:hidden;overscroll-behavior:none}
+#stage{position:fixed;transform-origin:0 0;overflow:hidden;color:#fff;font-family:Michroma,"Segoe UI",sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.score{position:absolute;top:50%;transform:translate(-50%,-50%);font-size:calc(var(--u)*34);line-height:1;opacity:.2;transition:opacity .5s}
+.score.pop{opacity:.9;transition:none}
+#sa{left:36%;color:var(--a)}#sb{left:64%;color:var(--b)}
+.pad{position:absolute;width:var(--p);height:var(--p);border-radius:50%;border:1.5px solid;display:grid;place-items:center;opacity:.6}
+.pad svg{width:42%;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.pad.on{opacity:1;background:color-mix(in srgb,currentColor 28%,transparent);box-shadow:0 0 calc(var(--u)*6) currentColor;transform:scale(.94)}
+.pad[data-s="0"]{left:calc(var(--u)*2.5);color:var(--a)}.pad[data-s="1"]{right:calc(var(--u)*2.5);color:var(--b)}
+.pad[data-d="-1"]{top:22%}.pad[data-d="1"]{bottom:22%}
+#menu{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(var(--u)*5)}
+#msg{margin:0;font-size:calc(var(--u)*8);font-weight:400}
+#msg:empty{display:none}
+#go{font:inherit;font-size:calc(var(--u)*7.5);color:#fff;padding:.62em 1.5em .66em;min-height:44px;border-radius:99px;border:2px solid #fff;background:#000a;cursor:pointer;text-shadow:0 0 .6em #fff;box-shadow:-.5em 0 1.6em -.2em var(--a),.5em 0 1.6em -.2em var(--b),inset 0 0 1em #fff3}
+#stage:has(#menu:not([hidden])) #sa{left:25%;opacity:.8}#stage:has(#menu:not([hidden])) #sb{left:75%;opacity:.8}
+#go:active{transform:scale(.96)}
+#go:focus-visible{outline:3px solid #fff;outline-offset:5px}
+.home .score,.home .pad,[hidden]{display:none!important}
+.home #menu{padding-top:calc(var(--u)*16)}
+</style>
+</head>
+<body>
+<div id="stage" class="home">
+  <canvas id="bg"></canvas>
+  <div class="score" id="sa">0</div><div class="score" id="sb">0</div>
+  <canvas id="fx"></canvas>
+  <div class="pad" data-s="0" data-d="-1"><svg viewBox="0 0 24 24"><path d="M4 16l8-9 8 9"/></svg></div>
+  <div class="pad" data-s="0" data-d="1"><svg viewBox="0 0 24 24"><path d="M4 8l8 9 8-9"/></svg></div>
+  <div class="pad" data-s="1" data-d="-1"><svg viewBox="0 0 24 24"><path d="M4 16l8-9 8 9"/></svg></div>
+  <div class="pad" data-s="1" data-d="1"><svg viewBox="0 0 24 24"><path d="M4 8l8 9 8-9"/></svg></div>
+  <div id="menu"><p id="msg" role="status"></p><button id="go">Start</button></div>
+</div>
+<script>
+// All game distances are in units: the stage is always 100 units tall and W units wide.
+const $ = id => document.getElementById(id), TAU = Math.PI * 2;
+const COL = ['#35d6ff', '#ff4d5e'], NAME = ['Blue', 'Red'];
+const TOP = 5, BOT = 95, R = 2.4, HALF = 13, FRONT = 5.3, WIN = 7;
+const START_SPEED = 48, MAX_SPEED = 145, MAX_ANGLE = .9;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+let W = 200, U = 4, edge = 22, rotated = false;
+let mode = 'home', time = 0, shake = 0, serveIn = 0, serveDir = 1, beeps = 0;
+const score = [0, 0], input = [0, 0];
+const ufo = [0, 1].map(() => ({ y: 50, v: 0, flash: 0 }));
+const ball = { x: 100, y: 50, vx: 0, vy: 0, speed: START_SPEED, owner: -1, sx: 0, sy: 0, live: false };
+let trail = [], sparks = [], wallHits = [];
+const ufoX = s => s ? W - edge - 8 : edge + 8;
+
+/* ---------- sound ---------- */
+let ac, out, hum = [];
+function initSound() {
+  if (ac) { ac.resume(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  ac = new AC();
+  out = ac.createGain(); out.gain.value = .55;
+  const comp = ac.createDynamicsCompressor(); out.connect(comp).connect(ac.destination);
+  const len = ac.sampleRate * 1.6, ir = ac.createBuffer(2, len, ac.sampleRate);
+  for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 3; }
+  const rev = ac.createConvolver(), wet = ac.createGain(); rev.buffer = ir; wet.gain.value = .35;
+  out.connect(rev).connect(wet).connect(comp);
+  hum = [0, 1].map(s => { // engine hum, audible only while that UFO moves
+    const o = ac.createOscillator(), o2 = ac.createOscillator(), f = ac.createBiquadFilter(), g = ac.createGain();
+    o.type = o2.type = 'sawtooth'; o.frequency.value = s ? 82 : 98; o2.frequency.value = s ? 83.5 : 99.5;
+    f.type = 'lowpass'; f.frequency.value = 420; g.gain.value = 0;
+    o.connect(f); o2.connect(f); f.connect(g).connect(out); o.start(); o2.start();
+    return { o, o2, g, base: s ? 82 : 98 };
+  });
+}
+function tone(from, to, dur, vol, type = 'sine', pan = 0, delay = 0) {
+  if (!ac) return;
+  const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(from, t); o.frequency.exponentialRampToValueAtTime(to, t + dur);
+  g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + .006); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+  o.connect(g);
+  if (ac.createStereoPanner) { const p = ac.createStereoPanner(); p.pan.value = pan; g.connect(p).connect(out); } else g.connect(out);
+  o.start(t); o.stop(t + dur + .02);
+}
+const heat = () => clamp((ball.speed - START_SPEED) / (MAX_SPEED - START_SPEED), 0, 1);
+const sfx = {
+  hit(s) { const f = (s ? 440 : 523) * (1 + heat() * .8), p = s ? .6 : -.6; tone(f * 2.2, f, .28, .5, 'triangle', p); tone(f * 3, f * 4.5, .16, .13, 'sine', p); tone(150, 55, .16, .6, 'sine', p); },
+  wall() { const p = ball.x / W * 1.6 - .8; tone(300 + heat() * 200, 190, .14, .3, 'triangle', p); tone(1500, 1200, .07, .07, 'sine', p); },
+  goal(s) { const p = s ? .5 : -.5; tone(760, 48, .85, .32, 'sawtooth', p); tone(130, 32, 1, .8); },
+  beep(last) { tone(last ? 880 : 440, last ? 890 : 438, last ? .35 : .14, .25); },
+  start() { tone(90, 900, .6, .22, 'sawtooth'); tone(180, 1800, .7, .18); },
+  win() { [392, 523, 659, 784, 1047].forEach((f, i) => { tone(f, f, .55, .28, 'triangle', 0, .45 + i * .12); tone(f * 2, f * 2, .4, .07, 'sine', 0, .45 + i * .12); }); }
+};
+
+/* ---------- game rules ---------- */
+function newGame() {
+  score[0] = score[1] = 0; ufo.forEach(u => { u.y = 50; u.v = 0; });
+  sparks = []; wallHits = [];
+  prepareServe(Math.random() < .5 ? -1 : 1);
+}
+function prepareServe(dir) {
+  serveDir = dir; serveIn = 1.5; beeps = 0; trail = [];
+  // every point played makes the next serve a little quicker
+  Object.assign(ball, { x: W / 2, y: 50, vx: 0, vy: 0, speed: START_SPEED + (score[0] + score[1]) * 3, owner: -1, live: false });
+}
+function launch() {
+  const a = (.12 + Math.random() * .4) * (Math.random() < .5 ? -1 : 1);
+  ball.vx = Math.cos(a) * serveDir; ball.vy = Math.sin(a); ball.live = true;
+}
+const ufoTopSpeed = () => 62 + (ball.speed - START_SPEED) * .5; // grows slower than the ball, so defending gets harder
+function step(dt) {
+  for (const s of [0, 1]) {
+    const u = ufo[s];
+    u.v += (input[s] * ufoTopSpeed() - u.v) * Math.min(1, dt * 16);
+    const y = clamp(u.y + u.v * dt, TOP + HALF, BOT - HALF);
+    if (y !== u.y + u.v * dt) u.v = 0;
+    u.y = y;
+  }
+  if (!ball.live) {
+    const n = Math.floor((1.5 - serveIn) / .5);
+    if (n >= beeps && beeps < 3) { sfx.beep(false); beeps++; }
+    if ((serveIn -= dt) <= 0) { sfx.beep(true); launch(); }
+    return;
+  }
+  ball.x += ball.vx * ball.speed * dt; ball.y += ball.vy * ball.speed * dt;
+  if (ball.y < TOP + R && ball.vy < 0 || ball.y > BOT - R && ball.vy > 0) {
+    ball.y = clamp(ball.y, TOP + R, BOT - R); ball.vy *= -1; ball.sy = 1;
+    const y = ball.y < 50 ? TOP : BOT;
+    wallHits.push({ x: ball.x, y, life: 1, c: Math.max(0, ball.owner) });
+    burst(ball.x, y, ball.owner, 7, 26); sfx.wall();
+  }
+  const s = ball.vx > 0 ? 1 : 0, dir = s ? 1 : -1, face = ufoX(s) - dir * (FRONT + R), past = (ball.x - face) * dir;
+  const off = (ball.y - ufo[s].y) / HALF;
+  if (past >= 0 && past < 3 && Math.abs(off) <= 1 + R / HALF * .7) {
+    const a = clamp(off * MAX_ANGLE + ufo[s].v * .0015, -MAX_ANGLE, MAX_ANGLE);
+    ball.x = face; ball.vx = -dir * Math.cos(a); ball.vy = Math.sin(a);
+    ball.speed = Math.min(MAX_SPEED, ball.speed * 1.045);
+    ball.owner = s; ball.sx = 1; ufo[s].flash = 1; shake = Math.max(shake, .5);
+    burst(ball.x, ball.y, s, 16, 45); sfx.hit(s);
+  } else if (past > 22) goal(1 - s);
+}
+function goal(s) {
+  score[s]++; shake = 2.2; burst(ball.x, ball.y, s, 46, 85); sfx.goal(1 - s);
+  const el = $(s ? 'sb' : 'sa'); el.classList.add('pop'); setTimeout(() => el.classList.remove('pop'), 500);
+  prepareServe(s ? 1 : -1);
+  if (score[s] >= WIN) { sfx.win(); showMenu('over', NAME[s] + ' wins', 'Play again'); $('msg').style.color = COL[s]; }
+  showScore();
+}
+function burst(x, y, c, n, v) {
+  for (let i = 0; i < n; i++) { const a = Math.random() * TAU, p = v * (.3 + Math.random()); sparks.push({ x, y, vx: Math.cos(a) * p, vy: Math.sin(a) * p, life: 1, c }); }
+}
+function showScore() { $('sa').textContent = score[0]; $('sb').textContent = score[1]; }
+
+/* ---------- screens and controls ---------- */
+function showMenu(m, text, label) {
+  mode = m; $('msg').textContent = text; $('msg').style.color = ''; $('go').textContent = label; $('menu').hidden = false; clearInput();
+}
+$('go').onclick = () => {
+  initSound(); sfx.start();
+  try { // Android can lock to landscape; iPhones fall back to the turned layout in resize()
+    document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })?.then(() => screen.orientation?.lock?.('landscape'))?.catch(() => {});
+  } catch {}
+  if (mode !== 'paused') newGame();
+  mode = 'play'; $('menu').hidden = true; $('stage').classList.remove('home'); showScore(); paintBackground();
+};
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (mode === 'play') showMenu('paused', 'Paused', 'Resume'); ac?.suspend(); }
+  else ac?.resume();
+});
+const touches = new Map(), keys = new Set();
+const KEY = { KeyW: [0, -1], KeyS: [0, 1], ArrowUp: [1, -1], ArrowDown: [1, 1] };
+function readInput() {
+  input[0] = input[1] = 0;
+  for (const k of keys) input[KEY[k][0]] = KEY[k][1];
+  for (const t of touches.values()) input[t.s] = t.d; // newest finger on a side wins
+  document.querySelectorAll('.pad').forEach(p => p.classList.toggle('on', input[p.dataset.s] === +p.dataset.d));
+}
+function clearInput() { touches.clear(); keys.clear(); readInput(); }
+function spot(e) {
+  const r = $('stage').getBoundingClientRect();
+  return rotated ? [(e.clientY - r.top) / r.height, (r.right - e.clientX) / r.width] : [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+}
+// The whole quarter of the screen around a button counts, so thumbs do not need to aim.
+$('stage').addEventListener('pointerdown', e => {
+  if (mode !== 'play') return;
+  const [x, y] = spot(e); touches.set(e.pointerId, { s: x < .5 ? 0 : 1, d: y < .5 ? -1 : 1 }); readInput();
+});
+addEventListener('pointermove', e => { const t = touches.get(e.pointerId); if (t) { t.d = spot(e)[1] < .5 ? -1 : 1; readInput(); } });
+for (const n of ['pointerup', 'pointercancel']) addEventListener(n, e => { if (touches.delete(e.pointerId)) readInput(); });
+addEventListener('keydown', e => { if (KEY[e.code] && mode === 'play') { e.preventDefault(); keys.add(e.code); readInput(); } });
+addEventListener('keyup', e => { if (keys.delete(e.code)) readInput(); });
+addEventListener('blur', clearInput);
+addEventListener('contextmenu', e => e.preventDefault());
+
+/* ---------- drawing ---------- */
+const bg = $('bg').getContext('2d'), fx = $('fx').getContext('2d');
+function sprite(w, h, draw) { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.translate(w / 2, h / 2); draw(g); return c; }
+const glow = COL.concat('#ffffff').map(c => sprite(128, 128, g => {
+  const r = g.createRadialGradient(0, 0, 0, 0, 0, 64); r.addColorStop(0, c); r.addColorStop(.25, c + '88'); r.addColorStop(1, c + '00');
+  g.fillStyle = r; g.fillRect(-64, -64, 128, 128);
+}));
+const flare = sprite(256, 256, g => { // the ball's star-shaped shine
+  for (const [a, l] of [[0, 120], [TAU / 4, 120], [TAU / 8, 60], [TAU * 3 / 8, 60]]) {
+    g.save(); g.rotate(a); const r = g.createLinearGradient(-l, 0, l, 0); r.addColorStop(0, '#fff0'); r.addColorStop(.5, '#fff'); r.addColorStop(1, '#fff0');
+    g.fillStyle = r; g.beginPath(); g.moveTo(-l, 0); g.lineTo(0, -4); g.lineTo(l, 0); g.lineTo(0, 4); g.fill(); g.restore();
+  }
+});
+// Saucer artwork: hull is 200 wide, dome up, belly down. Drawn at 3x so it stays sharp.
+const saucer = COL.map(c => sprite(900, 600, g => {
+  g.scale(3, 3); g.lineJoin = 'round';
+  const hull = () => { g.beginPath(); g.moveTo(-100, 2); g.bezierCurveTo(-72, -14, -46, -22, 0, -22); g.bezierCurveTo(46, -22, 72, -14, 100, 2); g.bezierCurveTo(72, 20, 42, 28, 0, 28); g.bezierCurveTo(-42, 28, -72, 20, -100, 2); g.closePath(); };
+  g.save(); g.shadowColor = c; g.shadowBlur = 90; g.fillStyle = '#05070a'; hull(); g.fill(); g.restore();
+  let r = g.createRadialGradient(-12, -44, 2, 0, -22, 46); r.addColorStop(0, '#ffffffee'); r.addColorStop(.3, c + 'cc'); r.addColorStop(1, c + '30');
+  g.fillStyle = r; g.strokeStyle = c; g.lineWidth = 1.6; g.beginPath(); g.moveTo(-42, -16); g.bezierCurveTo(-40, -70, 40, -70, 42, -16); g.closePath(); g.fill(); g.stroke();
+  g.strokeStyle = '#ffffffcc'; g.lineWidth = 3; g.lineCap = 'round'; g.beginPath(); g.arc(-2, -20, 31, Math.PI * 1.1, Math.PI * 1.36); g.stroke();
+  r = g.createLinearGradient(0, -22, 0, 28); r.addColorStop(0, '#f2f7fc'); r.addColorStop(.2, '#8c99a8'); r.addColorStop(.46, '#323b47'); r.addColorStop(.52, '#11151b'); r.addColorStop(1, '#262d37');
+  g.fillStyle = r; hull(); g.fill();
+  g.save(); hull(); g.clip();
+  g.strokeStyle = '#0006'; g.lineWidth = 1.2; for (const x of [-60, -30, 0, 30, 60]) { g.beginPath(); g.moveTo(x * .62, -24); g.lineTo(x * 1.15, 3); g.stroke(); }
+  g.strokeStyle = '#fff9'; g.lineWidth = 1.5; g.beginPath(); g.ellipse(0, -15, 46, 6, 0, 0, Math.PI); g.stroke();
+  g.restore();
+  g.shadowColor = c; g.shadowBlur = 24; g.strokeStyle = c; g.lineWidth = 3.2; g.beginPath(); g.moveTo(-98, 2); g.quadraticCurveTo(0, 13, 98, 2); g.stroke();
+  g.fillStyle = '#fff'; g.beginPath(); g.ellipse(0, 26, 26, 4, 0, 0, TAU); g.fill();
+}));
+function drawUfo(s, x, y, angle, scale, flash, shield) {
+  fx.save(); fx.translate(x, y); fx.rotate(angle); fx.scale(scale, scale);
+  fx.drawImage(saucer[s], -150, -100, 300, 200);
+  fx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 7; i++) { // running lights
+    const lx = (i - 3) * 23, ly = 20 - (lx / 24) ** 2 * .9, on = .35 + .65 * Math.max(0, Math.sin(time * 5 - i * .9));
+    fx.globalAlpha = on; fx.drawImage(glow[s], lx - 11, ly - 11, 22, 22); fx.drawImage(glow[2], lx - 5, ly - 5, 10, 10);
+  }
+  if (shield) {
+    fx.lineCap = 'round'; fx.beginPath(); fx.moveTo(-100, 34); fx.quadraticCurveTo(0, 48, 100, 34);
+    fx.strokeStyle = COL[s]; fx.globalAlpha = .22 + flash * .4; fx.lineWidth = 13 + flash * 14; fx.stroke();
+    fx.globalAlpha = .85; fx.lineWidth = 5; fx.stroke();
+    fx.strokeStyle = '#fff'; fx.globalAlpha = .35 + flash * .65; fx.lineWidth = 2; fx.stroke();
+  }
+  fx.restore();
+}
+function drawBall(x, y, size) {
+  const c = ball.owner < 0 ? 2 : ball.owner;
+  fx.save(); fx.translate(x, y); fx.globalCompositeOperation = 'lighter';
+  fx.globalAlpha = .8; const g = size * (5 + Math.sin(time * 6) * .4); fx.drawImage(glow[c], -g, -g, g * 2, g * 2);
+  fx.globalAlpha = 1; fx.save(); fx.rotate(calm ? 0 : time * .7); const f = size * 4.2; fx.drawImage(flare, -f, -f, f * 2, f * 2); fx.restore();
+  fx.globalCompositeOperation = 'source-over';
+  fx.scale(1 - ball.sx * .35 + ball.sy * .25, 1 - ball.sy * .35 + ball.sx * .25); // squash on impact
+  const r = fx.createRadialGradient(-size * .35, -size * .4, 0, 0, 0, size); r.addColorStop(0, '#fff'); r.addColorStop(.55, '#f4f8ff'); r.addColorStop(1, c < 2 ? COL[c] : '#aebfd6');
+  fx.fillStyle = r; fx.beginPath(); fx.arc(0, 0, size, 0, TAU); fx.fill(); fx.restore();
+}
+function paintBackground() {
+  const home = $('stage').classList.contains('home');
+  bg.setTransform(U, 0, 0, U, 0, 0); bg.fillStyle = '#000'; bg.fillRect(0, 0, W, 100);
+  for (const s of [0, 1]) { // each side carries a breath of its player's colour
+    const x = s ? W : 0, r = bg.createRadialGradient(x, 50, 0, x, 50, W * .46); r.addColorStop(0, COL[s] + (home ? '26' : '30')); r.addColorStop(1, COL[s] + '00');
+    bg.fillStyle = r; bg.fillRect(0, 0, W, 100);
+  }
+  for (let i = 0; i < 150; i++) { // fixed pseudo-random stars, so a resize does not reshuffle them
+    const h = n => { const v = Math.sin(i * 127.1 + n * 311.7) * 43758.5; return v - Math.floor(v); };
+    bg.globalAlpha = (home ? .8 : .4) * (.2 + h(3) * .8); bg.fillStyle = '#fff'; bg.beginPath(); bg.arc(h(1) * W, h(2) * 100, .1 + h(4) ** 4 * .32, 0, TAU); bg.fill();
+  }
+  bg.globalAlpha = 1;
+  if (home) { // dark planet with a lit horizon
+    const rad = W * .95, cy = 84 + rad, rim = bg.createLinearGradient(0, 0, W, 0);
+    rim.addColorStop(.05, COL[0]); rim.addColorStop(.5, '#fff'); rim.addColorStop(.95, COL[1]);
+    bg.strokeStyle = rim;
+    for (const [w, a] of [[14, .05], [9, .07], [5, .12], [2, .3]]) { bg.globalAlpha = a; bg.lineWidth = w; bg.beginPath(); bg.arc(W / 2, cy, rad, 0, TAU); bg.stroke(); }
+    bg.globalAlpha = 1; const p = bg.createLinearGradient(0, 84, 0, 100); p.addColorStop(0, '#0d1219'); p.addColorStop(1, '#000');
+    bg.fillStyle = p; bg.beginPath(); bg.arc(W / 2, cy, rad, 0, TAU); bg.fill(); bg.lineWidth = .5; bg.stroke();
+  } else {
+    bg.strokeStyle = '#fff3'; bg.lineWidth = .35; bg.beginPath(); bg.moveTo(W / 2, TOP); bg.lineTo(W / 2, BOT); bg.stroke();
+    bg.beginPath(); bg.arc(W / 2, 50, 13, 0, TAU); bg.stroke();
+    const line = bg.createLinearGradient(edge, 0, W - edge, 0); line.addColorStop(0, COL[0]); line.addColorStop(.5, '#fff'); line.addColorStop(1, COL[1]);
+    bg.strokeStyle = line; bg.lineCap = 'round';
+    for (const y of [TOP, BOT]) for (const [w, a] of [[4.5, .08], [2.4, .18], [.8, 1]]) { bg.globalAlpha = a; bg.lineWidth = w; bg.beginPath(); bg.moveTo(edge, y); bg.lineTo(W - edge, y); bg.stroke(); }
+    bg.globalAlpha = 1;
+  }
+}
+function drawHome() {
+  const t = calm ? 0 : time, cx = W / 2, spread = Math.min(W * .31, 72);
+  for (const s of [0, 1]) {
+    const k = s ? 1 : -1, x = cx + k * (spread + Math.sin(t * .7 + s * 2) * 2), y = 27 + Math.sin(t * 1.1 + s * 1.7) * 2.5, a = k * .42;
+    fx.save(); fx.translate(x, y); fx.rotate(a); fx.globalCompositeOperation = 'lighter';
+    const g = fx.createLinearGradient(0, 0, 0, 76); g.addColorStop(0, COL[s] + 'aa'); g.addColorStop(.5, COL[s] + '3a'); g.addColorStop(1, COL[s] + '00');
+    fx.fillStyle = g; fx.globalAlpha = .85 + Math.sin(t * 9 + s) * .06;
+    fx.beginPath(); fx.moveTo(-5, 5); fx.lineTo(5, 5); fx.lineTo(24, 76); fx.lineTo(-24, 76); fx.fill();
+    fx.beginPath(); fx.moveTo(-3, 5); fx.lineTo(3, 5); fx.lineTo(11, 76); fx.lineTo(-11, 76); fx.fill(); fx.restore();
+    drawUfo(s, x, y, a, .24, 0, false);
+  }
+  drawBall(cx, 27 + Math.sin(t * 1.6) * 3, 4);
+}
+function draw() {
+  const c = $('fx'); fx.setTransform(1, 0, 0, 1, 0, 0); fx.clearRect(0, 0, c.width, c.height);
+  const k = calm ? 0 : shake; fx.setTransform(U, 0, 0, U, (Math.random() - .5) * k * U, (Math.random() - .5) * k * U);
+  if (mode === 'home') return drawHome();
+  fx.globalCompositeOperation = 'lighter';
+  for (const h of wallHits) { fx.globalAlpha = h.life; const w = 20 - h.life * 6; fx.drawImage(glow[h.c], h.x - w, h.y - 5, w * 2, 10); fx.drawImage(glow[2], h.x - w * .6, h.y - 1.5, w * 1.2, 3); }
+  const tc = ball.owner < 0 ? 2 : ball.owner;
+  trail.forEach((p, i) => { const q = (i + 1) / trail.length, r = R * (.6 + q * 1.7); fx.globalAlpha = q * q * .5; fx.drawImage(glow[tc], p.x - r, p.y - r, r * 2, r * 2); });
+  for (const p of sparks) { const r = .5 + p.life * 1.3; fx.globalAlpha = p.life; fx.drawImage(glow[p.c < 0 ? 2 : p.c], p.x - r, p.y - r, r * 2, r * 2); }
+  fx.globalAlpha = 1; fx.globalCompositeOperation = 'source-over';
+  for (const s of [0, 1]) drawUfo(s, ufoX(s), ufo[s].y, (s ? 1 : -1) * Math.PI / 2 + ufo[s].v * .0012, HALF / 100, ufo[s].flash, true);
+  if (mode !== 'over') {
+    if (!ball.live) { fx.strokeStyle = '#fff'; fx.lineWidth = .6; fx.beginPath(); fx.arc(W / 2, 50, 13, -TAU / 4, -TAU / 4 + TAU * clamp(1 - serveIn / 1.5, 0, 1)); fx.stroke(); }
+    drawBall(ball.x, ball.y, R);
+  }
+}
+function resize() {
+  const vw = innerWidth, vh = innerHeight, st = $('stage'), touch = matchMedia('(pointer: coarse)').matches;
+  rotated = vh > vw && touch; // rotation-locked phone: turn the game instead
+  let w = rotated ? vh : vw, h = rotated ? vw : vh;
+  if (w / h < 1.6) h = w / 1.6;
+  st.style.width = w + 'px'; st.style.height = h + 'px';
+  st.style.left = (rotated ? (vw + h) / 2 : 0) + 'px'; st.style.top = (rotated ? 0 : (vh - h) / 2) + 'px';
+  st.style.transform = rotated ? 'rotate(90deg)' : '';
+  const old = W, dpr = Math.min(devicePixelRatio || 1, 2.5);
+  W = w / h * 100; U = h * dpr / 100; edge = Math.min(22, W * .115); ball.x *= W / old; trail = [];
+  st.style.setProperty('--u', h / 100 + 'px'); st.style.setProperty('--p', (edge - 4) * h / 100 + 'px');
+  for (const id of ['bg', 'fx']) { $(id).width = Math.round(w * dpr); $(id).height = Math.round(h * dpr); }
+  paintBackground();
+}
+addEventListener('resize', resize); resize();
+
+let last = performance.now(), bank = 0;
+function frame(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now; time += dt;
+  if (mode === 'play') {
+    bank += dt; while (bank >= 1 / 240 && mode === 'play') { step(1 / 240); bank -= 1 / 240; }
+    if (ball.live) { trail.push({ x: ball.x, y: ball.y }); if (trail.length > 20) trail.shift(); }
+  }
+  if (mode !== 'paused') {
+    for (const p of sparks) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 1 - dt * 2.5; p.vy *= 1 - dt * 2.5; p.life -= dt * 1.7; }
+    for (const h of wallHits) h.life -= dt * 2.6;
+    sparks = sparks.filter(p => p.life > 0); wallHits = wallHits.filter(h => h.life > 0);
+    for (const u of ufo) u.flash = Math.max(0, u.flash - dt * 4);
+    shake = Math.max(0, shake - dt * 5); ball.sx = Math.max(0, ball.sx - dt * 7); ball.sy = Math.max(0, ball.sy - dt * 7);
+  }
+  hum.forEach((h, s) => {
+    const m = mode === 'play' ? Math.min(1, Math.abs(ufo[s].v) / 60) : 0, t = ac.currentTime, f = h.base * (1 + m * .5 + heat() * .4);
+    h.g.gain.setTargetAtTime(m * .07, t, .04); h.o.frequency.setTargetAtTime(f, t, .05); h.o2.frequency.setTargetAtTime(f * 1.015, t, .05);
+  });
+  draw(); requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+if (location.protocol !== 'file:') navigator.serviceWorker?.register('sw.js').catch(() => {}); // lets the installed app open offline
+</script>
+</body>
+</html>
