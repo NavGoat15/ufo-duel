@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>UFO duel</title>
 <meta name="claude:search" content="A two-player neon arcade game for one phone held sideways, like Pong or glow hockey. Each player holds up and down buttons to slide a glowing flying saucer and stop a shining ball that bounces off two walls and keeps getting faster. Black background, blue against red, first to 7 points.">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
@@ -16,17 +16,19 @@
 <style>
 :root{color-scheme:dark;--a:#35d6ff;--b:#ff4d5e}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)}
 html,body{height:100%;margin:0;background:#000;overflow:hidden;overscroll-behavior:none}
 #stage{position:fixed;transform-origin:0 0;overflow:hidden;color:#fff;font-family:Michroma,"Segoe UI",sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .score{position:absolute;top:50%;transform:translate(-50%,-50%);font-size:calc(var(--u)*34);line-height:1;opacity:.2;transition:opacity .5s}
 .score.pop{opacity:.9;transition:none}
 #sa{left:36%;color:var(--a)}#sb{left:64%;color:var(--b)}
-.pad{position:absolute;width:var(--p);height:var(--p);border-radius:50%;border:1.5px solid;display:grid;place-items:center;opacity:.6}
-.pad svg{width:42%;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
-.pad.on{opacity:1;background:color-mix(in srgb,currentColor 28%,transparent);box-shadow:0 0 calc(var(--u)*6) currentColor;transform:scale(.94)}
-.pad[data-s="0"]{left:calc(var(--u)*2.5);color:var(--a)}.pad[data-s="1"]{right:calc(var(--u)*2.5);color:var(--b)}
-.pad[data-d="-1"]{top:22%}.pad[data-d="1"]{bottom:22%}
+.pad{position:absolute;width:var(--p);height:43.5%;border:1.5px solid;display:grid;place-items:center;opacity:.6;background:color-mix(in srgb,currentColor 9%,transparent)}
+.pad svg{width:calc(var(--u)*8);fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.pad.on{opacity:1;background:color-mix(in srgb,currentColor 28%,transparent);box-shadow:0 0 calc(var(--u)*6) currentColor}
+.pad[data-s="0"]{left:0;padding-left:var(--n);border-left:0;border-radius:0 calc(var(--u)*7) calc(var(--u)*7) 0;color:var(--a)}
+.pad[data-s="1"]{right:0;padding-right:var(--n);border-right:0;border-radius:calc(var(--u)*7) 0 0 calc(var(--u)*7);color:var(--b)}
+.pad[data-d="-1"]{top:5%}.pad[data-d="1"]{bottom:5%}
 #menu{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(var(--u)*5)}
 #msg{margin:0;font-size:calc(var(--u)*8);font-weight:400}
 #msg:empty{display:none}
@@ -320,16 +322,21 @@ function draw() {
   }
 }
 function resize() {
+  const css = getComputedStyle(document.documentElement), inset = k => parseFloat(css['padding' + k]) || 0;
   const vw = innerWidth, vh = innerHeight, st = $('stage'), touch = matchMedia('(pointer: coarse)').matches;
   rotated = vh > vw && touch; // rotation-locked phone: turn the game instead
-  let w = rotated ? vh : vw, h = rotated ? vw : vh;
+  const bar = rotated ? 0 : inset('Top'); // room for an app's top bar
+  let w = rotated ? vh : vw, h = rotated ? vw : vh - bar;
   if (w / h < 1.6) h = w / 1.6;
   st.style.width = w + 'px'; st.style.height = h + 'px';
-  st.style.left = (rotated ? (vw + h) / 2 : 0) + 'px'; st.style.top = (rotated ? 0 : (vh - h) / 2) + 'px';
+  st.style.left = (rotated ? (vw + h) / 2 : 0) + 'px'; st.style.top = (rotated ? 0 : bar + (vh - bar - h) / 2) + 'px';
   st.style.transform = rotated ? 'rotate(90deg)' : '';
   const old = W, dpr = Math.min(devicePixelRatio || 1, 2.5);
-  W = w / h * 100; U = h * dpr / 100; edge = Math.min(22, W * .115); ball.x *= W / old; trail = [];
-  st.style.setProperty('--u', h / 100 + 'px'); st.style.setProperty('--p', (edge - 4) * h / 100 + 'px');
+  W = w / h * 100; U = h * dpr / 100; 
+  // buttons run under the notch; the same allowance on both ends keeps the field fair
+  const notch = rotated ? Math.max(inset('Top'), inset('Bottom')) : Math.max(inset('Left'), inset('Right'));
+  edge = Math.min(22, W * .115) + notch / h * 100; ball.x *= W / old; trail = [];
+  st.style.setProperty('--u', h / 100 + 'px'); st.style.setProperty('--p', (edge - 1.5) * h / 100 + 'px'); st.style.setProperty('--n', notch + 'px');
   for (const id of ['bg', 'fx']) { $(id).width = Math.round(w * dpr); $(id).height = Math.round(h * dpr); }
   paintBackground();
 }

@@ -42,6 +42,15 @@ try {
   assert.deepEqual((await cdp('Page.getInstallabilityErrors')).installabilityErrors, [], 'phone can install it');
   web.close(); web.closeAllConnections(); await cdp('Page.navigate', { url: site }); await sleep(1500);
   assert.equal(await js(`document.title + ' ' + mode`), 'UFO duel home', 'opens with no connection');
+  // buttons touch both sides of the screen, with and without a notch
+  for (const n of [0, 59]) {
+    await cdp('Emulation.setSafeAreaInsetsOverride', { insets: { left: n, right: n } }); await size(844, 390); await js('resize()');
+    await js(`$('stage').classList.contains('home') && $('go').click()`); await sleep(400);
+    const b = await js(`[...document.querySelectorAll('.pad')].map(p => p.getBoundingClientRect()).map(r => [r.left, r.right])`);
+    assert(b[0][0] === 0 && b[1][0] === 0 && b[2][1] === 844 && b[3][1] === 844, 'buttons reach the sides ' + b);
+    assert(await js(`edge * innerHeight / 100 >= ${n} + 40`), 'arrows and UFOs clear the notch');
+    await touch('touchStart', [[1, 60], [843, 330]]); await sleep(150); assert.equal(await js('input.join()'), '-1,1', 'very edge responds'); await shot('sides' + n); await touch('touchEnd', []);
+  }
   assert.deepEqual(errors, []); console.log('all checks passed');
   ws.close();
 } finally { ch.kill(); web.close(); web.closeAllConnections(); }
